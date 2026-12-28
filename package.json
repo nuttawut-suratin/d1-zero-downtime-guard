@@ -1,0 +1,42 @@
+{
+  "name": "d1-zero-downtime-guard",
+  "version": "1.0.0",
+  "description": "Zero-dependency pre/post-deploy safety gate for Cloudflare D1 migrations — blocks destructive SQL and prevents accidental data loss in AI-assisted workflows.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Nuttawut Suratin (https://github.com/nuttawut-suratin)",
+  "bin": {
+    "d1-guard": "./bin/d1-guard.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "examples/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "cloudflare",
+    "cloudflare-d1",
+    "sqlite",
+    "migrations",
+    "zero-downtime",
+    "database-safety",
+    "ai-coding",
+    "cli"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nuttawut-suratin/d1-zero-downtime-guard.git"
+  },
+  "homepage": "https://github.com/nuttawut-suratin/d1-zero-downtime-guard#readme",
+  "bugs": {
+    "url": "https://github.com/nuttawut-suratin/d1-zero-downtime-guard/issues"
+  }
+}
