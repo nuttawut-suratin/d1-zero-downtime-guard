@@ -1,7 +1,7 @@
 {
   "name": "d1-zero-downtime-guard",
   "version": "1.0.0",
-  "description": "Zero-dependency pre/post-deploy safety gate for Cloudflare D1 migrations — blocks destructive SQL and prevents accidental data loss in AI-assisted workflows.",
+  "description": "Zero-dependency CLI for Cloudflare D1 migrations — flags selected risky SQL patterns and detects net row-count decreases or missing tracked tables.",
   "type": "module",
   "license": "MIT",
   "author": "Nuttawut Suratin (https://github.com/nuttawut-suratin)",
