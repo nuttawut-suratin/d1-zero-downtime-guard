@@ -21,3 +21,5 @@ jobs:
         run: npm test
       - name: Self-check safe example migration
         run: node bin/d1-guard.mjs scan-sql examples/safe-migration.sql
+      - name: Self-check invariant example (baseline matches baseline)
+        run: node bin/d1-guard.mjs check-invariants --before examples/invariants-before.json --after examples/invariants-before.json

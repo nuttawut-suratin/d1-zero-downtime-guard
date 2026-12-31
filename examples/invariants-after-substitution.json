@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "database": "demo-app-db",
+  "capturedAt": "2026-12-31T00:05:00Z",
+  "hashValues": false,
+  "tables": {
+    "user_profiles": {
+      "keyCol": "user_id",
+      "cols": [
+        "plan_tier",
+        "status"
+      ],
+      "rows": {
+        "u-demo-1": {
+          "plan_tier": "free",
+          "status": "active"
+        },
+        "u-demo-3": {
+          "plan_tier": "pro",
+          "status": "active"
+        }
+      }
+    }
+  }
+}

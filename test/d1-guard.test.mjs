@@ -9,6 +9,12 @@ import { fileURLToPath } from "node:url";
 
 import { scanSqlContent } from "../src/sql-scanner.mjs";
 import { validateTableName, createSnapshotObject, compareSnapshots } from "../src/row-guard.mjs";
+import {
+  validateIdentifier,
+  hashFieldValue,
+  createInvariantSnapshot,
+  compareInvariants,
+} from "../src/invariant-guard.mjs";
 import { runSmokeChecks } from "../src/smoke-check.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -185,5 +191,202 @@ describe("cli end-to-end", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("invariant-guard", () => {
+  it("detects [A, B] -> [A, C] row substitution while compareSnapshots passes", () => {
+    const countBefore = createSnapshotObject("demo-app-db", { user_profiles: 2 }, "2026-12-31T00:00:00Z");
+    const countResult = compareSnapshots(countBefore, { user_profiles: 2 });
+    assert.equal(countResult.passed, true);
+
+    const before = createInvariantSnapshot({
+      database: "demo-app-db",
+      table: "user_profiles",
+      keyCol: "user_id",
+      cols: ["plan_tier", "status"],
+      rowsByKey: {
+        "u-demo-1": { plan_tier: "pro", status: "active" },
+        "u-demo-2": { plan_tier: "pro", status: "active" },
+      },
+      capturedAt: "2026-12-31T00:00:00Z",
+    });
+
+    const after = {
+      user_profiles: {
+        "u-demo-1": { plan_tier: "pro", status: "active" },
+        "u-demo-3": { plan_tier: "pro", status: "active" },
+      },
+    };
+
+    const result = compareInvariants(before, after);
+    assert.equal(result.passed, false);
+    assert.equal(result.checkedTables, 1);
+    assert.equal(result.checkedRows, 2);
+    assert.equal(result.violations.length, 1);
+    assert.equal(result.violations[0].type, "MISSING_ROW_KEY");
+    assert.equal(result.violations[0].key, "u-demo-2");
+  });
+
+  it("detects silent column reset (COLUMN_CHANGED)", () => {
+    const before = createInvariantSnapshot({
+      database: "demo-app-db",
+      table: "user_profiles",
+      keyCol: "user_id",
+      cols: ["plan_tier", "status"],
+      rowsByKey: {
+        "u-demo-1": { plan_tier: "pro", status: "active" },
+      },
+    });
+
+    const result = compareInvariants(before, {
+      user_profiles: {
+        "u-demo-1": { plan_tier: "free", status: "active" },
+      },
+    });
+
+    assert.equal(result.passed, false);
+    assert.equal(result.violations.length, 1);
+    assert.deepEqual(result.violations[0], {
+      type: "COLUMN_CHANGED",
+      table: "user_profiles",
+      key: "u-demo-1",
+      column: "plan_tier",
+      expected: "pro",
+      actual: "free",
+    });
+  });
+
+  it("passes when tracked rows match and extra new rows are added", () => {
+    const before = createInvariantSnapshot({
+      database: "demo-app-db",
+      table: "user_profiles",
+      keyCol: "user_id",
+      cols: ["plan_tier", "status"],
+      rowsByKey: {
+        "u-demo-1": { plan_tier: "pro", status: "active" },
+      },
+    });
+
+    const result = compareInvariants(before, {
+      user_profiles: {
+        "u-demo-1": { plan_tier: "pro", status: "active" },
+        "u-demo-9": { plan_tier: "free", status: "active" },
+      },
+    });
+
+    assert.equal(result.passed, true);
+    assert.equal(result.violations.length, 0);
+  });
+
+  it("supports hashValues mode without double-hashing sha256 values", () => {
+    const expectedHash = hashFieldValue("pro");
+    const before = createInvariantSnapshot({
+      database: "demo-app-db",
+      table: "user_profiles",
+      keyCol: "user_id",
+      cols: ["plan_tier"],
+      rowsByKey: {
+        "u-demo-1": { plan_tier: "pro" },
+      },
+      hashValues: true,
+    });
+
+    assert.equal(before.tables.user_profiles.rows["u-demo-1"].plan_tier, expectedHash);
+
+    const passRaw = compareInvariants(before, {
+      user_profiles: { "u-demo-1": { plan_tier: "pro" } },
+    });
+    assert.equal(passRaw.passed, true);
+
+    const passPrehashed = compareInvariants(before, {
+      user_profiles: { "u-demo-1": { plan_tier: expectedHash } },
+    });
+    assert.equal(passPrehashed.passed, true);
+
+    const failChanged = compareInvariants(before, {
+      user_profiles: { "u-demo-1": { plan_tier: "free" } },
+    });
+    assert.equal(failChanged.passed, false);
+    assert.equal(failChanged.violations[0].type, "COLUMN_CHANGED");
+    assert.equal(failChanged.violations[0].expected, expectedHash);
+    assert.equal(failChanged.violations[0].actual, hashFieldValue("free"));
+  });
+
+  it("detects MISSING_TABLE when tracked table is absent", () => {
+    const before = createInvariantSnapshot({
+      database: "demo-app-db",
+      table: "user_profiles",
+      keyCol: "user_id",
+      cols: ["plan_tier"],
+      rowsByKey: { "u-demo-1": { plan_tier: "pro" } },
+    });
+
+    const result = compareInvariants(before, {});
+    assert.equal(result.passed, false);
+    assert.equal(result.violations.length, 1);
+    assert.equal(result.violations[0].type, "MISSING_TABLE");
+    assert.equal(result.violations[0].table, "user_profiles");
+  });
+
+  it("rejects invalid SQL identifiers and injection attempts", () => {
+    assert.equal(validateIdentifier("plan_tier", "column name"), "plan_tier");
+    assert.throws(() => validateIdentifier("plan_tier; DROP TABLE users", "column name"));
+    assert.throws(() => validateIdentifier("1bad", "table name"));
+    assert.throws(() =>
+      createInvariantSnapshot({
+        table: "user_profiles",
+        keyCol: "id; --",
+        cols: ["status"],
+        rowsByKey: {},
+      })
+    );
+    assert.throws(() =>
+      createInvariantSnapshot({
+        table: "user_profiles",
+        keyCol: "user_id",
+        cols: ["status FROM sqlite_master"],
+        rowsByKey: {},
+      })
+    );
+  });
+
+  it("cli check-invariants returns exit 0 on pass, exit 1 on substitution, and exit 2 on missing --before", () => {
+    const passRun = spawnSync(
+      process.execPath,
+      [
+        BIN,
+        "check-invariants",
+        "--before",
+        "examples/invariants-before.json",
+        "--after",
+        "examples/invariants-before.json",
+      ],
+      { cwd: ROOT, encoding: "utf8" }
+    );
+    assert.equal(passRun.status, 0);
+    assert.match(passRun.stdout, /PASS:/);
+
+    const failRun = spawnSync(
+      process.execPath,
+      [
+        BIN,
+        "check-invariants",
+        "--before",
+        "examples/invariants-before.json",
+        "--after",
+        "examples/invariants-after-substitution.json",
+      ],
+      { cwd: ROOT, encoding: "utf8" }
+    );
+    assert.equal(failRun.status, 1);
+    assert.match(failRun.stdout, /MISSING_ROW_KEY/);
+    assert.match(failRun.stdout, /COLUMN_CHANGED/);
+
+    const usageRun = spawnSync(process.execPath, [BIN, "check-invariants"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    assert.equal(usageRun.status, 2);
   });
 });

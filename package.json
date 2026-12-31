@@ -1,7 +1,7 @@
 {
   "name": "d1-zero-downtime-guard",
-  "version": "1.0.0",
-  "description": "Zero-dependency CLI for Cloudflare D1 migrations — flags selected risky SQL patterns and detects net row-count decreases or missing tracked tables.",
+  "version": "1.1.0",
+  "description": "Zero-dependency CLI for Cloudflare D1 migrations — flags selected risky SQL patterns, detects net row-count decreases, and verifies tracked row keys and column invariants.",
   "type": "module",
   "license": "MIT",
   "author": "Nuttawut Suratin (https://github.com/nuttawut-suratin)",

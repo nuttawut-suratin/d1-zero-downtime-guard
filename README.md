@@ -2,7 +2,7 @@
 
 **Zero-dependency CLI for Cloudflare D1 migrations.**
 
-**Flags selected risky SQL patterns and detects net row-count decreases or missing tracked tables. It does not verify row identity, contents, or uptime.**
+**Flags selected risky SQL patterns, detects net row-count decreases, and verifies tracked row keys and column invariants. It does not verify untracked rows, full table contents, or uptime.**
 
 Built for fast-shipping, AI-assisted engineering workflows where catching common migration mistakes early saves time and prevents avoidable incidents.
 
@@ -33,6 +33,16 @@ node bin/d1-guard.mjs scan-sql examples/safe-migration.sql
 
 # Fail: flags risky SQL patterns with exact line numbers (exit 1)
 node bin/d1-guard.mjs scan-sql examples/dangerous-migration.sql
+
+# Pass: synthetic invariant baseline matches itself (exit 0)
+node bin/d1-guard.mjs check-invariants \
+  --before examples/invariants-before.json \
+  --after examples/invariants-before.json
+
+# Fail: catches equal-count row swap ([A, B] -> [A, C]) + silent column reset (exit 1)
+node bin/d1-guard.mjs check-invariants \
+  --before examples/invariants-before.json \
+  --after examples/invariants-after-substitution.json
 ```
 
 ---
@@ -77,7 +87,40 @@ node bin/d1-guard.mjs verify --snapshot .d1-guard-snapshot.json --remote
 node bin/d1-guard.mjs verify --snapshot before.json --after-file after.json --json
 ```
 
-### 4. `smoke` — Post-Deploy HTTP Status Check
+### 4. `snapshot-invariants` — Capture Tracked Row Keys & Columns (`v1.1.0`)
+
+Snapshots explicit tracked row keys and selected columns before deploy so you can catch equal-count row replacements (`[A, B] → [A, C]`) and silent column resets (e.g., `plan_tier: "pro" → "free"`). Add `--hash` to store `sha256:<hex>` digests instead of plaintext values.
+
+```bash
+node bin/d1-guard.mjs snapshot-invariants \
+  --db my-database \
+  --table user_profiles \
+  --key-col user_id \
+  --keys u-demo-1,u-demo-2 \
+  --cols plan_tier,status \
+  --hash \
+  --remote \
+  --out .d1-guard-invariants.json
+```
+
+All table, key-column, and column identifiers are strictly validated (`^[A-Za-z_][A-Za-z0-9_]*$`), and string key literals are safely escaped without shell interpolation.
+
+### 5. `check-invariants` — Verify Tracked Rows After Deploy (`v1.1.0`)
+
+Compares post-deploy rows (live D1 or a JSON file via `--after`) against a tracked invariant snapshot. Flags `MISSING_TABLE`, `MISSING_ROW_KEY`, and `COLUMN_CHANGED`, while allowing newly added rows.
+
+```bash
+# Live check against D1
+node bin/d1-guard.mjs check-invariants --before .d1-guard-invariants.json --remote
+
+# Offline synthetic check (included in examples/)
+node bin/d1-guard.mjs check-invariants \
+  --before examples/invariants-before.json \
+  --after examples/invariants-after-substitution.json \
+  --json
+```
+
+### 6. `smoke` — Post-Deploy HTTP Status Check
 
 ```bash
 node bin/d1-guard.mjs smoke \
@@ -92,14 +135,14 @@ node bin/d1-guard.mjs smoke \
 
 This tool is a **first-pass guardrail**, not a proof of full data integrity or uptime:
 
-- **Row replacements with equal counts pass:** If a table contains rows **`[A, B]`** before deploy and **`[A, C]`** after deploy, both counts equal `2`. `verify` returns `passed: true` because it only checks net row counts — it does **not** verify row identity or column contents.
+- **Row-count `verify` allows equal-count substitutions:** If a table contains **`[A, B]`** before deploy and **`[A, C]`** after deploy, both counts equal `2`, so `verify` returns `passed: true`. Use **`snapshot-invariants` / `check-invariants`** for critical known row keys and columns.
+- **Invariant checks are scoped to configured keys/columns:** `check-invariants` verifies **only** the explicit row keys and columns listed in the snapshot. It does **not** check untracked rows, full table contents, or uptime.
 - **Regex/pattern-based SQL scanning:** `scan-sql` checks the selected rules listed below and is not a full SQLite parser or query planner.
 - **Point-in-time HTTP smoke check:** `smoke` checks single-request HTTP status codes at execution time and does not measure ongoing uptime or payload correctness.
 
-**Recommended companion checks for critical tables:**
-- Add synthetic key-presence or invariant assertions (e.g., verify critical IDs and required column values remain intact after a migration).
-- Review `EXPLAIN QUERY PLAN` for changed queries before shipping.
-- Maintain verified backups outside the live database before running destructive maintenance.
+- **Recommended companion checks for critical tables:**
+  - Review `EXPLAIN QUERY PLAN` for changed queries before shipping.
+  - Maintain verified backups outside the live database before running destructive maintenance.
 
 ---
 
@@ -145,7 +188,7 @@ jobs:
 | Code | Meaning |
 | :---: | :--- |
 | `0` | All configured checks passed |
-| `1` | Rule violation, net row-count decrease, missing table, or smoke-check failure |
+| `1` | Rule violation, net row-count decrease, missing table, invariant violation, or smoke-check failure |
 | `2` | Invalid CLI usage or missing input file |
 
 ---
